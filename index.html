@@ -25,8 +25,6 @@ audio{width:100%}
 </style></head><body>
 <main>
 <h1>Add member</h1>
-<input id="repo" type="hidden" value="suxx-cpu/enwy.xyz"><input id="branch" type="hidden" value="main">
-<label>GitHub token <input id="token" type="password" autocomplete="off"></label>
 <label>Name <input id="name" maxlength="20" placeholder="MARK"></label>
 <label>Discord user ID <input id="did" inputmode="numeric" placeholder="17–20 digits"></label>
 <label>Bio <input id="bio" maxlength="90"></label>
@@ -48,19 +46,12 @@ audio{width:100%}
 <script>
 const $ = id => document.getElementById(id);
 const say = t => $('msg').textContent = t;
-/* saves straight into the GitHub repo; Render redeploys the site from there */
-for (const k of ['token']) {
-  try { $(k).value = localStorage.getItem('sl-' + k) || $(k).value; } catch (e) {}
-  $(k).onchange = () => { try { localStorage.setItem('sl-' + k, $(k).value.trim()); } catch (e) {} };
-}
-async function api(path, opts = {}, accept = 'application/vnd.github+json') {
-  const repo = $('repo').value.trim(), ref = opts.method ? '' : '?ref=' + encodeURIComponent($('branch').value.trim());
-  return fetch('https://api.github.com/repos/' + repo + '/contents/' + path + ref,
-    { cache: 'no-store', ...opts, headers: { Accept: accept, Authorization: 'Bearer ' + $('token').value.trim() } });
-}
+/* app.py holds the GitHub token; this page only talks to app.py */
+const api = (path, opts = {}, accept = 'application/vnd.github+json') =>
+  fetch('/gh/' + path, { cache: 'no-store', ...opts, headers: { Accept: accept } });
 function fail(r, path) {
-  if (r.status === 404) return new DOMException(path + ' was not found. Check the repo, branch and token.', 'NotFoundError');
-  return new Error('GitHub refused (' + r.status + ') on ' + path + '. Check the token has Contents: Read and write.');
+  if (r.status === 404) return new DOMException(path + ' was not found. Check GITHUB_TOKEN on Render.', 'NotFoundError');
+  return new Error('GitHub refused (' + r.status + ') on ' + path + '. Check GITHUB_TOKEN has Contents: Read and write.');
 }
 function gh(path) {
   return {
@@ -75,7 +66,7 @@ function gh(path) {
         write: async d => {
           const old = await api(path + n);
           if (!old.ok && old.status !== 404) throw fail(old, path + n);
-          const body = { message: 'Add member: ' + path + n, branch: $('branch').value.trim(),
+          const body = { message: 'Add member: ' + path + n, branch: 'main',
             content: (await dataURL(new Blob([d]))).split(',')[1] };
           if (old.ok) body.sha = (await old.json()).sha;
           const r = await api(path + n, { method: 'PUT', body: JSON.stringify(body) });
@@ -125,7 +116,6 @@ async function write(dir, name, data) {
 const dataURL = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
 
 $('done').onclick = async () => {
-  if (!$('repo').value.trim() || !$('token').value.trim()) return say('Paste your GitHub token first.');
   const name = $('name').value.trim().toUpperCase(), did = $('did').value.trim();
   const ava = $('ava').files[0], bg = $('bg').files[0], mus = $('mus').files[0];
   if (!name) return say('Type a name first.');
