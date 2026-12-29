@@ -9,7 +9,8 @@ body{margin:0;background:#000;color:#f2f2f2;font:15px/1.5 system-ui,sans-serif;d
 main,aside{width:100%;max-width:380px}
 h1{font:800 34px/1 Impact,"Arial Narrow",sans-serif;margin:0 0 18px}
 label{display:block;margin:0 0 12px}
-input{display:block;width:100%;margin-top:4px;padding:9px;background:#000;color:inherit;border:1px solid #555;font:inherit}
+input[type=hidden]{display:none}
+input:not([type=hidden]){display:block;width:100%;margin-top:4px;padding:9px;background:#000;color:inherit;border:1px solid #555;font:inherit}
 button{width:100%;padding:11px;margin-top:8px;border:1px solid #fff;background:#000;color:#fff;font:600 15px system-ui;cursor:pointer}
 #done{background:#fff;color:#000}
 button:disabled{opacity:.35;cursor:default}
@@ -24,8 +25,7 @@ audio{width:100%}
 </style></head><body>
 <main>
 <h1>Add member</h1>
-<label>GitHub repo <input id="repo" placeholder="yourname/superlight"></label>
-<label>Branch <input id="branch" value="main"></label>
+<input id="repo" type="hidden" value="suxx-cpu/enwy.xyz"><input id="branch" type="hidden" value="main">
 <label>GitHub token <input id="token" type="password" autocomplete="off"></label>
 <label>Name <input id="name" maxlength="20" placeholder="MARK"></label>
 <label>Discord user ID <input id="did" inputmode="numeric" placeholder="17–20 digits"></label>
@@ -49,7 +49,7 @@ audio{width:100%}
 const $ = id => document.getElementById(id);
 const say = t => $('msg').textContent = t;
 /* saves straight into the GitHub repo; Render redeploys the site from there */
-for (const k of ['repo', 'branch', 'token']) {
+for (const k of ['token']) {
   try { $(k).value = localStorage.getItem('sl-' + k) || $(k).value; } catch (e) {}
   $(k).onchange = () => { try { localStorage.setItem('sl-' + k, $(k).value.trim()); } catch (e) {} };
 }
@@ -125,7 +125,7 @@ async function write(dir, name, data) {
 const dataURL = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
 
 $('done').onclick = async () => {
-  if (!$('repo').value.trim() || !$('token').value.trim()) return say('Fill in the GitHub repo and token first.');
+  if (!$('repo').value.trim() || !$('token').value.trim()) return say('Paste your GitHub token first.');
   const name = $('name').value.trim().toUpperCase(), did = $('did').value.trim();
   const ava = $('ava').files[0], bg = $('bg').files[0], mus = $('mus').files[0];
   if (!name) return say('Type a name first.');
