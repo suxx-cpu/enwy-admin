@@ -14,7 +14,7 @@ input:not([type=hidden]){display:block;width:100%;margin-top:4px;padding:9px;bac
 button{width:100%;padding:11px;margin-top:8px;border:1px solid #fff;background:#000;color:#fff;font:600 15px system-ui;cursor:pointer}
 #done{background:#fff;color:#000}
 button:disabled{opacity:.35;cursor:default}
-:focus-visible{outline:2px solid #5865f2}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
 #card{position:sticky;top:16px;height:520px;border:1px solid #333;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding:20px;text-align:center}
 #bgBox,#bgBox>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #card>:not(#bgBox){position:relative;text-shadow:0 1px 6px #000}
@@ -22,6 +22,18 @@ button:disabled{opacity:.35;cursor:default}
 #pName{font:800 40px Impact,"Arial Narrow",sans-serif;overflow-wrap:anywhere}
 audio{width:100%}
 #msg{white-space:pre-line}
+input[type=file]{padding:14px;border:1px dashed #777;border-radius:12px;cursor:pointer;transition:background .2s,box-shadow .2s}
+input[type=file]:hover{border-color:#fff;background:#111}
+input[type=file]::file-selector-button{margin-right:12px;padding:9px 18px;border:1px solid #fff;border-radius:99px;background:#fff;color:#000;font-weight:700;cursor:pointer;transition:background .2s,color .2s}
+input[type=file]:hover::file-selector-button{background:#000;color:#fff}
+#done,#listBtn{border-radius:99px}
+#list div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #333}
+#list button{width:auto;margin:0;padding:6px 16px;border-color:#ff3b4f;border-radius:99px;color:#ff3b4f}
+#list button.sure{background:#ff3b4f;color:#000}
+select{display:block;width:100%;margin-top:4px;padding:10px;background:#000;color:#fff;border:1px solid #555;font:inherit}
+input[type=color]{height:44px;padding:4px}
+input[type=checkbox]{display:inline;width:auto;margin:0 8px 0 0}
+fieldset{margin:0 0 12px;border:1px solid #555}
 </style></head><body>
 <main>
 <h1>Add member</h1>
@@ -33,7 +45,28 @@ audio{width:100%}
 <label>Music (MP3) <input id="mus" type="file" accept=".mp3,audio/mpeg"></label>
 <label>Song title <input id="title"></label>
 <label>Artist <input id="artist"></label>
+<label>Scene <select id="scene">
+<option value="">Automatic</option>
+<optgroup label="3D scenes (no picture needed)"><option>bloodmoon</option><option>abyss</option><option>ember</option><option>cathedral</option><option>aurora</option><option>clouds</option><option>rain</option></optgroup>
+<optgroup label="Uses your background picture"><option>banner</option><option>ukit</option><option>korona</option><option>anino</option><option>langit</option><option>silweta</option><option>anghel</option></optgroup>
+<optgroup label="Uses your MP4"><option>video</option></optgroup>
+</select></label>
+<label><input id="useAccent" type="checkbox">Use my own accent color <input id="accent" type="color" value="#ffffff"></label>
+<fieldset><legend>Socials (optional)</legend>
+<label>Discord <input data-social="discord" type="url" placeholder="https://"></label>
+<label>Instagram <input data-social="instagram" type="url" placeholder="https://"></label>
+<label>TikTok <input data-social="tiktok" type="url" placeholder="https://"></label>
+<label>Spotify <input data-social="spotify" type="url" placeholder="https://"></label>
+<label>SoundCloud <input data-social="soundcloud" type="url" placeholder="https://"></label>
+<label>YouTube <input data-social="youtube" type="url" placeholder="https://"></label>
+<label>Kick <input data-social="kick" type="url" placeholder="https://"></label>
+<label>Facebook <input data-social="facebook" type="url" placeholder="https://"></label>
+<label>X <input data-social="x" type="url" placeholder="https://"></label>
+<label>Website <input data-social="website" type="url" placeholder="https://"></label>
+</fieldset>
 <button id="done">Done</button>
+<button id="listBtn">LIST</button>
+<div id="list" hidden></div>
 <p id="msg" role="status">Fill this in, then click Done.</p>
 </main>
 <aside><div id="card">
@@ -47,8 +80,11 @@ audio{width:100%}
 const $ = id => document.getElementById(id);
 const say = t => $('msg').textContent = t;
 /* app.py holds the GitHub token; this page only talks to app.py */
-const api = (path, opts = {}, accept = 'application/vnd.github+json') =>
-  fetch('/gh/' + path, { cache: 'no-store', ...opts, headers: { Accept: accept } });
+const api = async (path, opts = {}, accept = 'application/vnd.github+json') => {
+  const r = await fetch('/gh/' + path, { cache: 'no-store', ...opts, headers: { Accept: accept } });
+  if (r.status === 401 && r.headers.get('X-Login')) location.reload();
+  return r;
+};
 function fail(r, path) {
   if (r.status === 404) return new DOMException(path + ' was not found. Check GITHUB_TOKEN on Render.', 'NotFoundError');
   return new Error('GitHub refused (' + r.status + ') on ' + path + '. Check GITHUB_TOKEN has Contents: Read and write.');
@@ -115,12 +151,80 @@ async function write(dir, name, data) {
 }
 const dataURL = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
 
+/* where each member object starts and ends inside data.js */
+function memberRanges(src) {
+  const start = /\bmembers\s*:\s*\[/.exec(src);
+  const re = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\S/g;
+  re.lastIndex = start.index + start[0].length;
+  const out = []; let depth = 0, from = 0, m;
+  while ((m = re.exec(src))) {
+    const t = m[0];
+    if (t === '{' || t === '[') { if (!depth && t === '{') from = m.index; depth++; }
+    else if (t === '}' || t === ']') {
+      if (!depth) break;
+      if (!--depth && t === '}') out.push([from, re.lastIndex]);
+    }
+  }
+  return out;
+}
+const loadData = async () => {
+  const js = await root.getDirectoryHandle('js');
+  const src = await readText(await js.getFileHandle('data.js'));
+  const box = {}; new Function('window', src)(box);
+  return { js, src, members: box.TW.members };
+};
+
+async function showList() {
+  const { members } = await loadData();
+  $('list').textContent = '';
+  for (const x of members) {
+    const row = document.createElement('div'), label = document.createElement('span'), del = document.createElement('button');
+    label.textContent = x.name; del.textContent = 'Remove';
+    del.onclick = () => {
+      if (del.classList.contains('sure')) return remove(x.name);
+      del.classList.add('sure'); del.textContent = 'Click again to remove';
+    };
+    row.append(label, del); $('list').append(row);
+  }
+}
+async function remove(name) {
+  $('list').querySelectorAll('button').forEach(b => b.disabled = true);
+  say('Removing ' + name + '…');
+  try {
+    const { js, src, members } = await loadData();
+    const ranges = memberRanges(src), i = members.findIndex(x => x.name === name);
+    if (i < 0 || ranges.length !== members.length) throw new Error('Could not find ' + name + ' in data.js.');
+    const [a, b] = ranges[i];
+    const out = src.slice(0, a) + src.slice(b).replace(/^\s*,/, '');
+    const box = {}; new Function('window', out)(box);
+    if (box.TW.members.length !== members.length - 1) throw new Error('data.js would break, so nothing was changed.');
+    await write(js, 'data.backup.js', src);
+    await write(js, 'data.js', out);
+    say(name + ' was removed. The live site will update in a few minutes.');
+  } catch (e) { say('Not removed: ' + e.message); }
+  showList().catch(e => say(e.message));
+}
+$('listBtn').onclick = async () => {
+  $('list').hidden = !$('list').hidden;
+  if (!$('list').hidden) try { await showList(); } catch (e) { say(e.message); }
+};
+
 $('done').onclick = async () => {
   const name = $('name').value.trim().toUpperCase(), did = $('did').value.trim();
   const ava = $('ava').files[0], bg = $('bg').files[0], mus = $('mus').files[0];
   if (!name) return say('Type a name first.');
   if (did && !/^\d{17,20}$/.test(did)) return say('The Discord ID must be 17–20 digits, numbers only.');
   if (!ava) return say('Add a profile picture first.');
+  const scene = $('scene').value, isVideo = !!bg && bg.type.startsWith('video');
+  const needsPicture = ['banner', 'ukit', 'korona', 'anino', 'langit', 'silweta', 'anghel'].includes(scene);
+  if (needsPicture && (!bg || isVideo)) return say('The ' + scene + ' scene needs a background picture.');
+  if (scene === 'video' && !isVideo) return say('The video scene needs an MP4 background.');
+  const links = {};
+  for (const i of document.querySelectorAll('[data-social]')) {
+    const v = i.value.trim();
+    if (v && !/^https?:\/\//i.test(v)) return say('The ' + i.dataset.social + ' link must start with https://');
+    if (v) links[i.dataset.social] = v;
+  }
   $('done').disabled = true; say('Saving…');
   try {
     const js = await root.getDirectoryHandle('js');
@@ -142,6 +246,9 @@ $('done').onclick = async () => {
     if ($('bio').value.trim()) m.bio = [$('bio').value.trim()];
     if (bg && bg.type.startsWith('video')) { m.scene = 'video'; m.bg = await save('bg', bg); }
     else if (bg) { m.scene = 'banner'; m.art = await save('crew', bg, '-bg'); }
+    if (scene) m.scene = scene;
+    if ($('useAccent').checked) m.accent = $('accent').value;
+    if (Object.keys(links).length) m.socials = { ...(box.TW.discord ? { discord: box.TW.discord } : {}), ...links };
     if (mus) m.music = { title: $('title').value.trim() || mus.name.replace(/\.[^.]+$/, ''), artist: $('artist').value.trim(), src: await save('music', mus) };
 
     const out = addEntry(src, '    ' + JSON.stringify(m, null, 2).replace(/\n/g, '\n    '));

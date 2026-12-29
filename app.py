@@ -1,4 +1,4 @@
-import base64, hmac, json, os, re, time, urllib.request, urllib.error
+import hashlib, hmac, json, os, re, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ["GITHUB_TOKEN"].strip()
@@ -7,6 +7,9 @@ if len(PASSWORD) < 10:
     raise SystemExit("ADMIN_PASSWORD must be at least 10 characters.")
 API = os.environ.get("GITHUB_API", "https://api.github.com") + "/repos/suxx-cpu/enwy.xyz/contents/"
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+def sign(text):
+    return hmac.new((PASSWORD + TOKEN).encode(), text.encode(), hashlib.sha256).hexdigest()
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body=b"", kind="text/plain", extra={}):
@@ -17,16 +20,27 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def allowed(self):
-        try:
-            sent = base64.b64decode(self.headers.get("Authorization", "").split()[1]).decode().split(":", 1)[1]
-        except Exception:
-            sent = None
-        if sent is not None and hmac.compare_digest(sent.encode(), PASSWORD.encode()):
-            return True
-        if sent is not None:
-            time.sleep(2)  # slows down password guessing
-        self.reply(401, b"Password needed", extra={"WWW-Authenticate": 'Basic realm="Add member"'})
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            expires, _, sig = value.partition(".")
+            if (name == "session" and expires.isdigit() and int(expires) > time.time()
+                    and hmac.compare_digest(sig.encode(), sign(expires).encode())):
+                return True
         return False
+
+    def page(self, name):
+        with open(os.path.join(HERE, name), "rb") as f:
+            self.reply(200, f.read(), "text/html; charset=utf-8")
+
+    def do_POST(self):
+        if self.path != "/login":
+            return self.reply(404)
+        length = min(int(self.headers.get("Content-Length", 0)), 1000)
+        if not hmac.compare_digest(self.rfile.read(length), PASSWORD.encode()):
+            time.sleep(2)  # slows down password guessing
+            return self.reply(401)
+        expires = str(int(time.time()) + 7 * 86400)
+        self.reply(200, extra={"Set-Cookie": f"session={expires}.{sign(expires)}; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Strict"})
 
     def github(self, method):
         path = self.path[4:]
@@ -50,17 +64,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(e.code, e.read())
 
     def do_GET(self):
-        if not self.allowed():
-            return
         if self.path.startswith("/gh/"):
-            return self.github("GET")
+            return self.github("GET") if self.allowed() else self.reply(401, extra={"X-Login": "1"})
         if self.path in ("/", "/index.html"):
-            with open(os.path.join(HERE, "index.html"), "rb") as f:
-                return self.reply(200, f.read(), "text/html; charset=utf-8")
+            return self.page("index.html" if self.allowed() else "login.html")
         self.reply(404)
 
     def do_PUT(self):
-        if self.allowed():
-            self.github("PUT") if self.path.startswith("/gh/") else self.reply(404)
+        if not self.allowed():
+            return self.reply(401, extra={"X-Login": "1"})
+        self.github("PUT") if self.path.startswith("/gh/") else self.reply(404)
 
 ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", 10000))), Handler).serve_forever()
