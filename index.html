@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Add member — SUPERLIGHT wrld</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#f2f2f2;font:15px/1.5 system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:32px;justify-content:center;padding:32px 16px}
+main,aside{width:100%;max-width:380px}
+h1{font:800 34px/1 Impact,"Arial Narrow",sans-serif;margin:0 0 18px}
+label{display:block;margin:0 0 12px}
+input{display:block;width:100%;margin-top:4px;padding:9px;background:#000;color:inherit;border:1px solid #555;font:inherit}
+button{width:100%;padding:11px;margin-top:8px;border:1px solid #fff;background:#000;color:#fff;font:600 15px system-ui;cursor:pointer}
+#done{background:#fff;color:#000}
+button:disabled{opacity:.35;cursor:default}
+:focus-visible{outline:2px solid #5865f2}
+#card{position:sticky;top:16px;height:520px;border:1px solid #333;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding:20px;text-align:center}
+#bgBox,#bgBox>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#card>:not(#bgBox){position:relative;text-shadow:0 1px 6px #000}
+#pAva{width:120px;height:120px;border-radius:50%;object-fit:cover;border:3px solid #fff;background:#222}
+#pName{font:800 40px Impact,"Arial Narrow",sans-serif;overflow-wrap:anywhere}
+audio{width:100%}
+#msg{white-space:pre-line}
+</style></head><body>
+<main>
+<h1>Add member</h1>
+<label>GitHub repo <input id="repo" placeholder="yourname/superlight"></label>
+<label>Branch <input id="branch" value="main"></label>
+<label>GitHub token <input id="token" type="password" autocomplete="off"></label>
+<label>Name <input id="name" maxlength="20" placeholder="MARK"></label>
+<label>Discord user ID <input id="did" inputmode="numeric" placeholder="17–20 digits"></label>
+<label>Bio <input id="bio" maxlength="90"></label>
+<label>Profile picture <input id="ava" type="file" accept="image/*"></label>
+<label>Background (picture or MP4) <input id="bg" type="file" accept="image/*,video/mp4"></label>
+<label>Music (MP3) <input id="mus" type="file" accept=".mp3,audio/mpeg"></label>
+<label>Song title <input id="title"></label>
+<label>Artist <input id="artist"></label>
+<button id="done">Done</button>
+<p id="msg" role="status">Fill this in, then click Done.</p>
+</main>
+<aside><div id="card">
+<div id="bgBox"></div>
+<img id="pAva" alt="">
+<div id="pName">NAME</div>
+<div id="pBio"></div>
+<audio id="pMus" controls></audio>
+</div></aside>
+<script>
+const $ = id => document.getElementById(id);
+const say = t => $('msg').textContent = t;
+/* saves straight into the GitHub repo; Render redeploys the site from there */
+for (const k of ['repo', 'branch', 'token']) {
+  try { $(k).value = localStorage.getItem('sl-' + k) || $(k).value; } catch (e) {}
+  $(k).onchange = () => { try { localStorage.setItem('sl-' + k, $(k).value.trim()); } catch (e) {} };
+}
+async function api(path, opts = {}, accept = 'application/vnd.github+json') {
+  const repo = $('repo').value.trim(), ref = opts.method ? '' : '?ref=' + encodeURIComponent($('branch').value.trim());
+  return fetch('https://api.github.com/repos/' + repo + '/contents/' + path + ref,
+    { cache: 'no-store', ...opts, headers: { Accept: accept, Authorization: 'Bearer ' + $('token').value.trim() } });
+}
+function fail(r, path) {
+  if (r.status === 404) return new DOMException(path + ' was not found. Check the repo, branch and token.', 'NotFoundError');
+  return new Error('GitHub refused (' + r.status + ') on ' + path + '. Check the token has Contents: Read and write.');
+}
+function gh(path) {
+  return {
+    getDirectoryHandle: async n => gh(path + n + '/'),
+    getFileHandle: async n => ({
+      getFile: async () => {
+        const r = await api(path + n, {}, 'application/vnd.github.raw+json');
+        if (!r.ok) throw fail(r, path + n);
+        return r.blob();
+      },
+      createWritable: async () => ({
+        write: async d => {
+          const old = await api(path + n);
+          if (!old.ok && old.status !== 404) throw fail(old, path + n);
+          const body = { message: 'Add member: ' + path + n, branch: $('branch').value.trim(),
+            content: (await dataURL(new Blob([d]))).split(',')[1] };
+          if (old.ok) body.sha = (await old.json()).sha;
+          const r = await api(path + n, { method: 'PUT', body: JSON.stringify(body) });
+          if (!r.ok) throw fail(r, path + n);
+        },
+        close: async () => {}
+      })
+    })
+  };
+}
+const root = gh('');
+
+$('name').oninput = () => $('pName').textContent = $('name').value.toUpperCase() || 'NAME';
+$('bio').oninput = () => $('pBio').textContent = $('bio').value;
+$('ava').onchange = () => { const f = $('ava').files[0]; if (f) $('pAva').src = URL.createObjectURL(f); };
+$('mus').onchange = () => { const f = $('mus').files[0]; if (f) $('pMus').src = URL.createObjectURL(f); };
+$('bg').onchange = () => {
+  const f = $('bg').files[0]; $('bgBox').textContent = ''; if (!f) return;
+  const el = document.createElement(f.type.startsWith('video') ? 'video' : 'img');
+  Object.assign(el, { src: URL.createObjectURL(f), muted: true, loop: true, autoplay: true });
+  $('bgBox').append(el);
+};
+
+/* finds the ] that closes "members: [" while skipping strings and comments */
+function addEntry(src, entry) {
+  const start = /\bmembers\s*:\s*\[/.exec(src);
+  if (!start) throw new Error('No "members: [" list in data.js.');
+  const re = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\S/g;
+  re.lastIndex = start.index + start[0].length;
+  let depth = 1, end = re.lastIndex, last = '[', m;
+  while ((m = re.exec(src))) {
+    const t = m[0];
+    if (t.startsWith('//') || t.startsWith('/*')) continue;
+    if (t === '[') depth++;
+    if (t === ']' && --depth === 0)
+      return src.slice(0, end) + (last === '[' || last === ',' ? '' : ',') + '\n' + entry + src.slice(end);
+    last = t[t.length - 1]; end = re.lastIndex;
+  }
+  throw new Error('The members list in data.js is not closed.');
+}
+
+const readText = async h => (await h.getFile()).text();
+async function write(dir, name, data) {
+  const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+  await w.write(data); await w.close();
+}
+const dataURL = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+
+$('done').onclick = async () => {
+  if (!$('repo').value.trim() || !$('token').value.trim()) return say('Fill in the GitHub repo and token first.');
+  const name = $('name').value.trim().toUpperCase(), did = $('did').value.trim();
+  const ava = $('ava').files[0], bg = $('bg').files[0], mus = $('mus').files[0];
+  if (!name) return say('Type a name first.');
+  if (did && !/^\d{17,20}$/.test(did)) return say('The Discord ID must be 17–20 digits, numbers only.');
+  if (!ava) return say('Add a profile picture first.');
+  $('done').disabled = true; say('Saving…');
+  try {
+    const js = await root.getDirectoryHandle('js');
+    const src = await readText(await js.getFileHandle('data.js'));
+    const box = {}; new Function('window', src)(box);
+    if (box.TW.members.some(x => String(x.name).toUpperCase() === name))
+      throw new Error(name + ' is already in data.js. Use another name.');
+
+    const slug = (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'member') + '-' + Date.now().toString(36);
+    const ext = f => f.name.split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const assets = await root.getDirectoryHandle('assets', { create: true });
+    const save = async (folder, file, suffix = '') => {
+      const d = await assets.getDirectoryHandle(folder, { create: true }), n = slug + suffix + '.' + ext(file);
+      await write(d, n, file); return 'assets/' + folder + '/' + n;
+    };
+
+    const m = { name, avatar: await save('crew', ava) };
+    if (did) m.discordId = did;
+    if ($('bio').value.trim()) m.bio = [$('bio').value.trim()];
+    if (bg && bg.type.startsWith('video')) { m.scene = 'video'; m.bg = await save('bg', bg); }
+    else if (bg) { m.scene = 'banner'; m.art = await save('crew', bg, '-bg'); }
+    if (mus) m.music = { title: $('title').value.trim() || mus.name.replace(/\.[^.]+$/, ''), artist: $('artist').value.trim(), src: await save('music', mus) };
+
+    const out = addEntry(src, '    ' + JSON.stringify(m, null, 2).replace(/\n/g, '\n    '));
+    new Function('window', out)({});           // stop here if the result would be broken
+    await write(js, 'data.backup.js', src);
+    await write(js, 'data.js', out);
+
+    if (m.art) {                               // copy used when index.html is opened from the folder
+      try {
+        const h = await js.getFileHandle('art.js'), art = await readText(h);
+        const line = JSON.stringify(m.art) + ': ' + JSON.stringify(await dataURL(bg)) + ',';
+        await write(js, 'art.js', art.replace(/window\.TW_ART\s*=\s*\{/, x => x + '\n  ' + line));
+      } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+    }
+    say(name + ' was added. Render will update the live site in a few minutes.');
+  } catch (e) {
+    say('Not saved: ' + e.message);
+  }
+  $('done').disabled = false;
+};
+</script>
+</body></html>
